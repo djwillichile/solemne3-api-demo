@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cliente web de la API · Estaciones de calidad del aire</title>
+<style>
+  :root { --azul:#0b2545; --oro:#c5a55a; --gris:#f3f5f9; --borde:#d9dee8; --rojo:#c0392b; --verde:#1e8449; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 "Segoe UI", system-ui, sans-serif; color:#1b2330; background:#fff; }
+  header { background:var(--azul); color:#fff; padding:18px 28px; border-bottom:4px solid var(--oro); }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; opacity:.85; font-size:14px; }
+  main { max-width:1180px; margin:0 auto; padding:22px 28px 40px; display:grid; grid-template-columns: 360px 1fr; gap:22px; }
+  section { border:1px solid var(--borde); border-radius:10px; padding:16px 18px; background:#fff; }
+  h2 { font-size:16px; margin:0 0 12px; color:var(--azul); display:flex; align-items:center; gap:8px; }
+  label { display:block; font-weight:600; font-size:13px; margin:10px 0 4px; }
+  input, select { width:100%; padding:8px 10px; border:1px solid var(--borde); border-radius:6px; font:inherit; }
+  .fila { display:flex; gap:8px; align-items:end; }
+  .fila > * { flex:1; }
+  button { font:inherit; border:0; border-radius:6px; padding:8px 14px; cursor:pointer; font-weight:600; }
+  .primario { background:var(--azul); color:#fff; }
+  .secundario { background:var(--gris); color:var(--azul); border:1px solid var(--borde); }
+  .peligro { background:#fbeaea; color:var(--rojo); }
+  .chip { font:700 11px/1 Consolas, monospace; padding:4px 7px; border-radius:4px; color:#fff; }
+  .GET{background:#2471a3}.POST{background:#1e8449}.PUT{background:#b9770e}.PATCH{background:#7d3c98}.DELETE{background:#c0392b}
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { text-align:left; background:var(--azul); color:#fff; padding:8px; font-size:12px; letter-spacing:.04em; text-transform:uppercase; }
+  td { padding:7px 8px; border-bottom:1px solid var(--borde); }
+  tr:nth-child(even) td { background:var(--gris); }
+  .acciones button { padding:4px 8px; font-size:12px; margin-right:4px; }
+  .episodio { font-weight:600; }
+  .Alerta{color:#b9770e}.Preemergencia{color:#d35400}.Emergencia{color:var(--rojo)}.Sin{color:var(--verde)}
+  #consola { grid-column: 1 / -1; }
+  #log { background:#0f1720; color:#d6e2f0; font:13px/1.45 Consolas, monospace; border-radius:8px; padding:12px; max-height:300px; overflow:auto; margin:0; white-space:pre-wrap; }
+  #log .ok{color:#7ee787} #log .err{color:#ff7b72} #log .met{color:#79c0ff}
+  .ayuda { font-size:13px; color:#526070; margin:6px 0 0; }
+  #modo { font-size:12px; color:#526070; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cliente web de la API REST · Estaciones de calidad del aire</h1>
+  <p>Esta página no guarda datos: todo lo pide y lo envía a la API con <code>fetch()</code>. Mire la consola HTTP al final.</p>
+</header>
+
+<main>
+  <section>
+    <h2>1. Dirección de la API</h2>
+    <label for="url">URL base (sin / al final)</label>
+    <input id="url" placeholder="https://mi-api.mi-subdominio.workers.dev">
+    <p class="ayuda">Cambie esta URL por la de su propia API para probarla.</p>
+
+    <h2 style="margin-top:20px">2. <span id="titulo-form">Nueva estación</span> <span id="modo"></span></h2>
+    <form id="form">
+      <input type="hidden" id="id">
+      <label for="nombre">Nombre</label>
+      <input id="nombre" required placeholder="Valdivia Centro">
+      <label for="comuna">Comuna</label>
+      <input id="comuna" required placeholder="Valdivia">
+      <div class="fila">
+        <div><label for="tipo">Tipo</label>
+          <select id="tipo"><option>Urbana</option><option>Rural</option></select></div>
+        <div><label for="pm25">PM2.5 (µg/m³)</label>
+          <input id="pm25" type="number" step="0.1" min="0" required placeholder="85"></div>
+      </div>
+      <div class="fila" style="margin-top:14px">
+        <button class="primario" type="submit" id="guardar">Crear (POST)</button>
+        <button class="secundario" type="button" id="cancelar" hidden>Cancelar</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <h2>3. Estaciones registradas</h2>
+    <div class="fila" style="margin-bottom:12px">
+      <div><label for="filtro">Filtrar por tipo</label>
+        <select id="filtro"><option value="">Todas</option><option>Urbana</option><option>Rural</option></select></div>
+      <div style="flex:0"><button class="secundario" id="recargar">Recargar (GET)</button></div>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>Nombre</th><th>Comuna</th><th>Tipo</th><th>PM2.5</th><th>Episodio</th><th></th></tr></thead>
+      <tbody id="tabla"><tr><td colspan="7">Cargando…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section id="consola">
+    <h2>4. Consola HTTP: lo que viaja entre esta página y la API</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+// ---- Configuracion -------------------------------------------------------
+const URL_POR_DEFECTO = "https://solemne3-api-demo.guillermo-f1990.workers.dev";
+const $ = (id) => document.getElementById(id);
+$("url").value = localStorage.getItem("api_url") || URL_POR_DEFECTO;
+$("url").addEventListener("change", () => { localStorage.setItem("api_url", base()); cargar(); });
+const base = () => $("url").value.trim().replace(/\/+$/, "");
+
+// ---- Funcion central: toda peticion a la API pasa por aqui ---------------
+async function llamar(metodo, ruta, cuerpo) {
+  const opciones = { method: metodo, headers: {} };
+  if (cuerpo !== undefined) {
+    opciones.headers["Content-Type"] = "application/json";
+    opciones.body = JSON.stringify(cuerpo);
+  }
+  const inicio = performance.now();
+  let respuesta, datos;
+  try {
+    respuesta = await fetch(base() + ruta, opciones);
+    datos = await respuesta.json().catch(() => null);
+  } catch (e) {
+    registrar(metodo, ruta, cuerpo, 0, { error: "No se pudo conectar: " + e.message }, 0);
+    throw e;
+  }
+  registrar(metodo, ruta, cuerpo, respuesta.status, datos, Math.round(performance.now() - inicio));
+  if (!respuesta.ok) throw new Error((datos && datos.error) || ("HTTP " + respuesta.status));
+  return datos;
+}
+
+function registrar(metodo, ruta, cuerpo, estado, datos, ms) {
+  const clase = estado >= 200 && estado < 300 ? "ok" : "err";
+  let t = `<span class="met">${metodo}</span> ${esc(ruta)}`;
+  if (cuerpo !== undefined) t += `\n  cuerpo enviado: ${esc(JSON.stringify(cuerpo))}`;
+  t += `\n  <span class="${clase}">← ${estado}</span> (${ms} ms) ${esc(JSON.stringify(datos))}\n\n`;
+  $("log").innerHTML = t + $("log").innerHTML;
+}
+
+// ---- GET: listar -----------------------------------------------------------
+async function cargar() {
+  const tipo = $("filtro").value;
+  try {
+    const datos = await llamar("GET", "/estaciones" + (tipo ? "?tipo=" + tipo : ""));
+    ultimas = new Map(datos.estaciones.map(e => [e.id, e]));
+    $("tabla").innerHTML = datos.estaciones.map(e => `
+      <tr>
+        <td>${e.id}</td><td>${esc(e.nombre)}</td><td>${esc(e.comuna)}</td><td>${esc(e.tipo)}</td>
+        <td>${e.pm25}</td><td class="episodio ${esc(e.episodio.split(" ")[0])}">${esc(e.episodio)}</td>
+        <td class="acciones">
+          <button class="secundario" onclick="editar(${e.id})">Editar</button>
+          <button class="secundario" onclick="cambiarPm(${e.id}, ${e.pm25})">PM2.5</button>
+          <button class="peligro" onclick="eliminar(${e.id})">Eliminar</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="7">No hay estaciones. Cree una con el formulario.</td></tr>`;
+  } catch (e) {
+    $("tabla").innerHTML = `<tr><td colspan="7">Error: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+// ---- POST (crear) o PUT (reemplazar) ----------------------------------------
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const estacion = {
+    nombre: $("nombre").value, comuna: $("comuna").value,
+    tipo: $("tipo").value, pm25: Number($("pm25").value),
+  };
+  const id = $("id").value;
+  try {
+    if (id) await llamar("PUT", "/estaciones/" + id, estacion);
+    else await llamar("POST", "/estaciones", estacion);
+    limpiar(); cargar();
+  } catch (e) { alert(e.message); }
+});
+
+let ultimas = new Map();
+function editar(id) {
+  const e = ultimas.get(id);
+  $("id").value = e.id; $("nombre").value = e.nombre; $("comuna").value = e.comuna;
+  $("tipo").value = e.tipo; $("pm25").value = e.pm25;
+  $("titulo-form").textContent = "Editar estación " + e.id;
+  $("guardar").textContent = "Guardar cambios (PUT)"; $("cancelar").hidden = false;
+}
+function limpiar() {
+  $("form").reset(); $("id").value = "";
+  $("titulo-form").textContent = "Nueva estación";
+  $("guardar").textContent = "Crear (POST)"; $("cancelar").hidden = true;
+}
+$("cancelar").onclick = limpiar;
+
+// ---- PATCH: cambiar solo un campo ------------------------------------------
+async function cambiarPm(id, actual) {
+  const nuevo = prompt("Nuevo valor de PM2.5 para la estación " + id, actual);
+  if (nuevo === null) return;
+  try { await llamar("PATCH", "/estaciones/" + id, { pm25: Number(nuevo) }); cargar(); }
+  catch (e) { alert(e.message); }
+}
+
+// ---- DELETE: eliminar --------------------------------------------------------
+async function eliminar(id) {
+  if (!confirm("¿Eliminar la estación " + id + "?")) return;
+  try { await llamar("DELETE", "/estaciones/" + id); cargar(); }
+  catch (e) { alert(e.message); }
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+$("filtro").onchange = cargar;
+$("recargar").onclick = cargar;
+cargar();
+</script>
+</body>
+</html>
