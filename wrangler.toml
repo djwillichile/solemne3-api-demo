@@ -1,0 +1,17 @@
+# Configuracion del Worker: Cloudflare la lee en cada despliegue
+name = "solemne3-api-demo"     # debe ser IGUAL al nombre del Worker en Cloudflare
+main = "src/entry.py"          # archivo donde esta la API
+compatibility_date = "2026-11-01"
+compatibility_flags = ["python_workers", "disable_python_external_sdk"]
+
+# Base de datos D1 (SQL). En el codigo se usa como self.env.DB
+[[d1_databases]]
+binding = "DB"
+database_name = "solemne3-db"
+database_id = "PEGA-AQUI-EL-ID-DE-TU-BASE-D1"
+
+# Limite de peticiones: 25 cada 10 segundos por IP (unas 2,5 por segundo)
+[[ratelimits]]
+name = "LIMITADOR"
+namespace_id = "1001"
+simple = { limit = 25, period = 10 }
