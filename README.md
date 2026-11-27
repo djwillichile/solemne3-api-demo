@@ -1,6 +1,6 @@
 # API REST · Estaciones de calidad del aire (demo)
 
-API REST pública escrita en **Python**, desplegada en **Cloudflare Workers** y con datos guardados en **Cloudflare D1** (SQL). Ejemplo de referencia de *Taller de Programación II* (Universidad San Sebastián).
+API REST pública escrita en **Python**, desplegada en **Cloudflare Workers** y con datos guardados en **Cloudflare D1** (SQL). Ejemplo de referencia para la Solemne 3 de *Taller de Programación II* (Universidad San Sebastián).
 
 > Datos ficticios con fines docentes. No son mediciones oficiales.
 
