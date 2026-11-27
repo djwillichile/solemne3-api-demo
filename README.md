@@ -6,7 +6,7 @@ API REST pública escrita en **Python**, desplegada en **Cloudflare Workers** y 
 
 | | Enlace |
 |---|---|
-| API (URL base) | https://solemne3-api-demo.tu-subdominio.workers.dev |
+| API (URL base) | https://solemne3-api-demo.guillermo-f1990.workers.dev |
 | Formulario web que consume la API | https://djwillichile.github.io/solemne3-api-demo/ |
 | Código | este repositorio |
 
@@ -31,7 +31,7 @@ Errores: `400` datos inválidos · `404` no existe · `405` método no permitido
 ## Ejemplos (PowerShell)
 
 ```powershell
-$api = "https://solemne3-api-demo.tu-subdominio.workers.dev"
+$api = "https://solemne3-api-demo.guillermo-f1990.workers.dev"
 
 # GET: listar
 Invoke-RestMethod "$api/estaciones"
