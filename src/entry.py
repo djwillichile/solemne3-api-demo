@@ -12,19 +12,31 @@ Metodos:
   PATCH  /estaciones/{id}     modifica campos   (cuerpo JSON parcial)
   DELETE /estaciones/{id}     elimina una
 
-Proteccion: cada IP puede hacer como maximo 25 peticiones cada 10 segundos
-(unas 2,5 por segundo). Si se pasa, la API responde 429 Too Many Requests.
+Protecciones (para no agotar las cuotas gratuitas de la cuenta de Cloudflare):
+  - cada IP puede hacer como maximo 25 peticiones cada 10 segundos
+    (unas 2,5 por segundo); si se pasa, la API responde 429 Too Many Requests
+  - cuerpo de la peticion de hasta 2 KB (413 si es mas grande)
+  - textos de hasta 60 caracteres y PM2.5 entre 0 y 1000 (400 si no se cumple)
+  - como maximo 100 estaciones guardadas (409 si la tabla esta llena)
+  - las lecturas devuelven como maximo 100 filas
 """
 import json
+import math
 from urllib.parse import urlparse, parse_qs
 
 from js import Object
 from pyodide.ffi import to_js
 from workers import Response, WorkerEntrypoint
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CAMPOS = ["nombre", "comuna", "tipo", "pm25"]
 TIPOS_VALIDOS = ["Urbana", "Rural"]
+
+# Topes: acotan cuanto puede crecer la base aunque alguien abuse de la API.
+MAX_ESTACIONES = 100      # filas que puede tener la tabla
+MAX_TEXTO = 60            # caracteres de nombre y comuna
+MAX_PM25 = 1000           # ug/m3 (ningun valor real se acerca)
+MAX_CUERPO = 2048         # bytes del JSON recibido
 
 # Cabeceras CORS: permiten que una pagina web de otro dominio use la API.
 CORS = {
@@ -90,17 +102,26 @@ def validar(datos, parcial=False):
     for campo in ["nombre", "comuna"]:
         if campo in datos and (not isinstance(datos[campo], str) or not datos[campo].strip()):
             return f"'{campo}' debe ser un texto no vacio"
+        if campo in datos and len(datos[campo].strip()) > MAX_TEXTO:
+            return f"'{campo}' admite como maximo {MAX_TEXTO} caracteres"
     if "tipo" in datos and datos["tipo"] not in TIPOS_VALIDOS:
         return f"'tipo' debe ser uno de {TIPOS_VALIDOS}"
     if "pm25" in datos:
         valor = datos["pm25"]
-        if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
-            return "'pm25' debe ser un numero mayor o igual a 0"
+        if (isinstance(valor, bool) or not isinstance(valor, (int, float))
+                or not math.isfinite(valor) or not 0 <= valor <= MAX_PM25):
+            return f"'pm25' debe ser un numero entre 0 y {MAX_PM25}"
     return None
 
 
 # ------------------------------------------------------------------ Worker
+def rechazar_constante(nombre):
+    """json.loads acepta NaN e Infinity, que no son JSON estandar: los rechazamos."""
+    raise ValueError(nombre)
+
+
 class Default(WorkerEntrypoint):
+    tabla_lista = False   # se crea la tabla una sola vez por instancia del Worker
 
     async def consultar(self, sql, *parametros):
         """Ejecuta SQL en D1 y devuelve la lista de filas como diccionarios."""
@@ -115,11 +136,22 @@ class Default(WorkerEntrypoint):
         return filas[0] if filas else None
 
     async def leer_json(self, request):
-        """Lee el cuerpo de la peticion. Devuelve (datos, error)."""
+        """Lee el cuerpo de la peticion. Devuelve (datos, error, codigo)."""
+        largo = request.headers.get("Content-Length")
+        if largo and largo.isdigit() and int(largo) > MAX_CUERPO:
+            return None, f"El cuerpo supera {MAX_CUERPO} bytes", 413
+        texto = await request.text()
+        if len(texto.encode("utf-8")) > MAX_CUERPO:
+            return None, f"El cuerpo supera {MAX_CUERPO} bytes", 413
         try:
-            return json.loads(await request.text()), None
+            return json.loads(texto, parse_constant=rechazar_constante), None, 400
         except Exception:
-            return None, "El cuerpo no es JSON valido"
+            return None, "El cuerpo no es JSON valido", 400
+
+    async def preparar_tabla(self):
+        if not Default.tabla_lista:
+            await self.consultar(CREAR_TABLA)
+            Default.tabla_lista = True
 
     async def permitido(self, request):
         """Limite de peticiones por IP (binding LIMITADOR de wrangler.toml)."""
@@ -163,7 +195,7 @@ class Default(WorkerEntrypoint):
             return responder({"error": "Ruta no encontrada", "ruta": url.path}, 404)
 
         try:
-            await self.consultar(CREAR_TABLA)   # crea la tabla la primera vez
+            await self.preparar_tabla()   # crea la tabla la primera vez
 
             # ---------- /estaciones (coleccion) ----------
             if len(partes) == 1:
@@ -171,16 +203,24 @@ class Default(WorkerEntrypoint):
                     tipo = parse_qs(url.query).get("tipo", [None])[0]
                     if tipo:
                         filas = await self.consultar(
-                            "SELECT * FROM estaciones WHERE lower(tipo) = lower(?) ORDER BY id", tipo)
+                            "SELECT * FROM estaciones WHERE lower(tipo) = lower(?) ORDER BY id LIMIT ?",
+                            tipo, MAX_ESTACIONES)
                     else:
-                        filas = await self.consultar("SELECT * FROM estaciones ORDER BY id")
+                        filas = await self.consultar(
+                            "SELECT * FROM estaciones ORDER BY id LIMIT ?", MAX_ESTACIONES)
                     return responder({"total": len(filas), "estaciones": [con_episodio(f) for f in filas]})
 
                 if metodo == "POST":
-                    datos, error = await self.leer_json(request)
-                    error = error or validar(datos)
+                    datos, error, codigo = await self.leer_json(request)
+                    if error:
+                        return responder({"error": error}, codigo)
+                    error = validar(datos)
                     if error:
                         return responder({"error": error}, 400)
+                    total = (await self.consultar("SELECT COUNT(*) AS n FROM estaciones"))[0]["n"]
+                    if total >= MAX_ESTACIONES:
+                        return responder({"error": f"Se alcanzo el maximo de {MAX_ESTACIONES} estaciones. "
+                                                    "Elimine alguna antes de crear otra."}, 409)
                     filas = await self.consultar(
                         "INSERT INTO estaciones (nombre, comuna, tipo, pm25) VALUES (?, ?, ?, ?) RETURNING *",
                         datos["nombre"].strip(), datos["comuna"].strip(), datos["tipo"], float(datos["pm25"]))
@@ -201,8 +241,10 @@ class Default(WorkerEntrypoint):
                 return responder(con_episodio(actual))
 
             if metodo in ("PUT", "PATCH"):
-                datos, error = await self.leer_json(request)
-                error = error or validar(datos, parcial=(metodo == "PATCH"))
+                datos, error, codigo = await self.leer_json(request)
+                if error:
+                    return responder({"error": error}, codigo)
+                error = validar(datos, parcial=(metodo == "PATCH"))
                 if error:
                     return responder({"error": error}, 400)
                 nuevo = {**actual, **datos}          # PATCH: mezcla; PUT: trae todo
@@ -221,4 +263,6 @@ class Default(WorkerEntrypoint):
 
         except Exception as e:
             # Cualquier error inesperado (por ejemplo, la base no esta conectada).
-            return responder({"error": "Error interno del servidor", "detalle": str(e)}, 500)
+            # El detalle va al registro del Worker, no al cliente: no revelamos el interior.
+            print("Error interno:", repr(e))
+            return responder({"error": "Error interno del servidor"}, 500)

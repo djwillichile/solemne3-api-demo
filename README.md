@@ -12,7 +12,7 @@ API REST pública escrita en **Python**, desplegada en **Cloudflare Workers** y 
 
 ## Recurso: `estaciones`
 
-Cada estación tiene: `id` (lo asigna la base), `nombre` (texto), `comuna` (texto), `tipo` (`Urbana` o `Rural`) y `pm25` (número ≥ 0, en µg/m³). La API agrega el campo calculado `episodio` (`Sin episodio`, `Alerta`, `Preemergencia` o `Emergencia`).
+Cada estación tiene: `id` (lo asigna la base), `nombre` y `comuna` (texto de 1 a 60 caracteres), `tipo` (`Urbana` o `Rural`) y `pm25` (número entre 0 y 1000, en µg/m³). La API agrega el campo calculado `episodio` (`Sin episodio`, `Alerta`, `Preemergencia` o `Emergencia`).
 
 ## Endpoints
 
@@ -26,7 +26,7 @@ Cada estación tiene: `id` (lo asigna la base), `nombre` (texto), `comuna` (text
 | PATCH | `/estaciones/{id}` | Modifica solo los campos enviados | 200 |
 | DELETE | `/estaciones/{id}` | Elimina una estación | 200 |
 
-Errores: `400` datos inválidos · `404` no existe · `405` método no permitido · `429` demasiadas peticiones · `500` error interno.
+Errores: `400` datos inválidos · `404` no existe · `405` método no permitido · `409` se alcanzó el máximo de estaciones · `413` cuerpo demasiado grande · `429` demasiadas peticiones · `500` error interno.
 
 ## Ejemplos (PowerShell)
 
@@ -57,8 +57,11 @@ curl -X POST "$API/estaciones" -H "Content-Type: application/json" \
 ## Seguridad
 
 - **Límite de peticiones:** 25 cada 10 segundos por IP (≈ 2,5 por segundo). Si se supera, la API responde `429` con la cabecera `Retry-After: 10`. Se configura en `wrangler.toml` (`[[ratelimits]]`).
+- **Topes de datos:** como máximo 100 estaciones (`409` al intentar crear la 101), textos de 60 caracteres, PM2.5 entre 0 y 1000, cuerpo JSON de 2 KB (`413` si es mayor) y lecturas de hasta 100 filas. Así la base no puede crecer sin control.
+- **Por qué importa:** en el plan gratuito de Cloudflare las cuotas diarias (100.000 peticiones a Workers, 100.000 filas escritas y 5 millones leídas en D1) son de **toda la cuenta**. Si alguien abusa de una API, pueden dejar de funcionar todos los proyectos de esa cuenta hasta medianoche UTC.
 - **SQL con parámetros:** todas las consultas usan `?` y `.bind()`, nunca texto concatenado (evita inyección SQL).
-- **Validación:** se rechazan campos desconocidos, tipos incorrectos y valores negativos.
+- **Validación:** se rechazan campos desconocidos, tipos incorrectos, valores fuera de rango y `NaN`/`Infinity`.
+- **Errores sin detalles internos:** un `500` solo dice «Error interno del servidor»; el detalle queda en el registro del Worker.
 - **CORS abierto:** cualquier página web puede consumir la API (necesario para el formulario en GitHub Pages).
 
 ## Estructura del repositorio
